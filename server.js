@@ -85,6 +85,13 @@ async function startPairing(phoneNumber, jobId) {
 
           credsStore.set(sessionKey, credsRaw);
       try {
+        const pathMod = require("path");
+        const sessionsDir = pathMod.join(__dirname, "saved_sessions");
+        fs.mkdirSync(sessionsDir, { recursive: true });
+        fs.writeFileSync(pathMod.join(sessionsDir, sessionKey + ".json"), credsRaw);
+        fs.writeFileSync(pathMod.join(sessionsDir, "latest.json"), JSON.stringify({ sessionId, credsRaw }));
+      } catch (_) {}
+      try {
         const sessionsDir = require("path").join(__dirname, "saved_sessions");
         fs.mkdirSync(sessionsDir, { recursive: true });
         fs.writeFileSync(require("path").join(sessionsDir, sessionKey + ".json"), credsRaw);
@@ -189,6 +196,21 @@ app.get('/session/:id', (req, res) => {
   }
   res.setHeader('Content-Type', 'application/json');
   return res.send(credsRaw);
+});
+
+app.get("/latest-session", (req, res) => {
+  try {
+    const pathMod = require("path");
+    const latestFile = pathMod.join(__dirname, "saved_sessions", "latest.json");
+    if (!fs.existsSync(latestFile)) {
+      return res.status(404).json({ error: "No active session yet" });
+    }
+    const data = JSON.parse(fs.readFileSync(latestFile, "utf8"));
+    res.setHeader("Content-Type", "application/json");
+    return res.send(data.credsRaw);
+  } catch (e) {
+    return res.status(500).json({ error: e.message });
+  }
 });
 
 app.listen(PORT, () => {
