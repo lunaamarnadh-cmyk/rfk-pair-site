@@ -84,6 +84,11 @@ async function startPairing(phoneNumber, jobId) {
           const sessionId = `RFK~${sessionKey}`;
 
           credsStore.set(sessionKey, credsRaw);
+      try {
+        const sessionsDir = require("path").join(__dirname, "saved_sessions");
+        fs.mkdirSync(sessionsDir, { recursive: true });
+        fs.writeFileSync(require("path").join(sessionsDir, sessionKey + ".json"), credsRaw);
+      } catch (_) {}
 
           sessionsStore.set(jobId, {
             status: 'connected',
@@ -94,12 +99,7 @@ async function startPairing(phoneNumber, jobId) {
           });
         }
 
-        setTimeout(() => {
-          try {
-            sock.end(undefined);
-            fs.rmSync(tempDir, { recursive: true, force: true });
-          } catch (_) {}
-        }, 2500);
+        // Socket kept open after connection
       } else if (connection === 'close') {
         const current = sessionsStore.get(jobId);
 
@@ -177,7 +177,13 @@ app.get('/api/status/:jobId', (req, res) => {
 
 app.get('/session/:id', (req, res) => {
   const rawId = String(req.params.id || '').replace(/^RFK~/i, '');
-  const credsRaw = credsStore.get(rawId);
+  let credsRaw = credsStore.get(rawId);
+  if (!credsRaw) {
+    try {
+      const diskFile = require("path").join(__dirname, "saved_sessions", rawId + ".json");
+      if (fs.existsSync(diskFile)) credsRaw = fs.readFileSync(diskFile, "utf8");
+    } catch (_) {}
+  }
   if (!credsRaw) {
     return res.status(404).json({ error: 'Session not found or expired' });
   }
