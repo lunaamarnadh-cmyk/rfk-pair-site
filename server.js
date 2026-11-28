@@ -1,0 +1,132 @@
+const express = require('express');
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
+const pino = require('pino');
+const {
+  default: makeWASocket,
+  useMultiFileAuthState,
+  fetchLatestBaileysVersion,
+  DisconnectReason
+} = require('@whiskeysockets/baileys');
+
+const app = express();
+app.use(express.json());
+app.use(express.static(path.join(__dirname, 'public')));
+
+const PORT = process.env.PORT || 3000;
+const sessionsStore = new Map();
+
+async function startPairing(phoneNumber, jobId) {
+  const cleanPhone = phoneNumber.replace(/[^0-9]/g, '');
+  const tempDir = path.join(__dirname, 'temp_auth', jobId);
+  fs.mkdirSync(tempDir, { recursive: true });
+
+  sessionsStore.set(jobId, { status: 'starting', code: null, sessionId: null, error: null });
+
+  try {
+    const { state, saveCreds } = await useMultiFileAuthState(tempDir);
+    const { version } = await fetchLatestBaileysVersion();
+
+    const sock = makeWASocket({
+      version,
+      auth: state,
+      logger: pino({ level: 'silent' }),
+      browser: ['Chrome', 'Linux', '1.0.0']
+    });
+
+    sock.ev.on('creds.update', saveCreds);
+
+    if (!sock.authState.creds.registered) {
+      setTimeout(async () => {
+        try {
+          const code = await sock.requestPairingCode(cleanPhone);
+          const current = sessionsStore.get(jobId) || {};
+          sessionsStore.set(jobId, { ...current, status: 'code_ready', code });
+        } catch (err) {
+          sessionsStore.set(jobId, {
+            status: 'error',
+            code: null,
+            sessionId: null,
+            error: err.message
+          });
+        }
+      }, 2500);
+    }
+
+    sock.ev.on('connection.update', async (update) => {
+      const { connection, lastDisconnect } = update;
+
+      if (connection === 'open') {
+        const credsPath = path.join(tempDir, 'creds.json');
+        if (fs.existsSync(credsPath)) {
+          const credsRaw = fs.readFileSync(credsPath, 'utf8');
+          const encoded = Buffer.from(credsRaw).toString('base64');
+          const sessionId = `RFK~${encoded}`;
+
+          sessionsStore.set(jobId, {
+            status: 'connected',
+            code: null,
+            sessionId,
+            credsJson: credsRaw,
+            error: null
+          });
+        }
+
+        setTimeout(() => {
+          try {
+            sock.end(undefined);
+            fs.rmSync(tempDir, { recursive: true, force: true });
+          } catch (_) {}
+        }, 2000);
+      } else if (connection === 'close') {
+        const code = lastDisconnect?.error?.output?.statusCode;
+        const current = sessionsStore.get(jobId);
+        if (current && current.status !== 'connected' && code === DisconnectReason.loggedOut) {
+          sessionsStore.set(jobId, {
+            status: 'error',
+            code: null,
+            sessionId: null,
+            error: 'Connection closed / logged out'
+          });
+        }
+      }
+    });
+  } catch (err) {
+    sessionsStore.set(jobId, {
+      status: 'error',
+      code: null,
+      sessionId: null,
+      error: err.message
+    });
+  }
+}
+
+app.post('/api/pair', async (req, res) => {
+  const { phone } = req.body || {};
+  const cleanPhone = String(phone || '').replace(/[^0-9]/g, '');
+  if (!cleanPhone || cleanPhone.length < 10) {
+    return res.status(400).json({ error: 'ശരിയായ WhatsApp നമ്പർ നൽകുക (ഉദാ: 919876543210).' });
+  }
+
+  const jobId = crypto.randomBytes(8).toString('hex');
+  startPairing(cleanPhone, jobId);
+  return res.json({ jobId });
+});
+
+app.get('/api/status/:jobId', (req, res) => {
+  const item = sessionsStore.get(req.params.jobId);
+  if (!item) {
+    return res.status(404).json({ error: 'Session job കണ്ടെത്താനായില്ല.' });
+  }
+  return res.json({
+    status: item.status,
+    code: item.code,
+    sessionId: item.sessionId,
+    error: item.error
+  });
+});
+
+app.listen(PORT, () => {
+  console.log(`RFK Pair Website running on http://localhost:${PORT}`);
+});

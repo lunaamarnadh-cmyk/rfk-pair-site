@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="ml">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RFK BOT | Session Generator</title>
+  <style>
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      background: #0f172a;
+      color: #f8fafc;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      min-height: 100vh;
+      margin: 0;
+      padding: 16px;
+    }
+    .card {
+      background: #1e293b;
+      padding: 24px;
+      border-radius: 14px;
+      width: 100%;
+      max-width: 420px;
+      box-shadow: 0 10px 25px rgba(0,0,0,0.4);
+    }
+    h2 { margin-top: 0; color: #38bdf8; }
+    input {
+      width: 100%;
+      padding: 12px;
+      margin: 12px 0;
+      border-radius: 8px;
+      border: 1px solid #334155;
+      background: #0f172a;
+      color: #fff;
+      font-size: 16px;
+      box-sizing: border-box;
+    }
+    button {
+      width: 100%;
+      padding: 12px;
+      border: none;
+      border-radius: 8px;
+      background: #0284c7;
+      color: #fff;
+      font-size: 16px;
+      font-weight: bold;
+      cursor: pointer;
+    }
+    button:hover { background: #0369a1; }
+    .box {
+      margin-top: 16px;
+      padding: 12px;
+      background: #0f172a;
+      border-radius: 8px;
+      word-break: break-all;
+      font-family: monospace;
+    }
+    .code {
+      font-size: 24px;
+      letter-spacing: 3px;
+      color: #4ade80;
+      text-align: center;
+      font-weight: bold;
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h2>RFK Session Generator</h2>
+    <p>രാജ്യ കോഡോടുകൂടി WhatsApp നമ്പർ നൽകുക (ഉദാ: 919876543210):</p>
+    <input id="phone" type="text" placeholder="919876543210" />
+    <button onclick="requestCode()">Pairing Code എടുക്കുക</button>
+    <div id="result" class="box" style="display:none;"></div>
+  </div>
+
+  <script>
+    let timer = null;
+    async function requestCode() {
+      const phone = document.getElementById('phone').value.trim();
+      const resultEl = document.getElementById('result');
+      resultEl.style.display = 'block';
+      resultEl.innerHTML = 'Pairing code തയ്യാറാക്കുന്നു...';
+      if (timer) clearInterval(timer);
+
+      const res = await fetch('/api/pair', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ phone })
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        resultEl.innerHTML = `<span style="color:#f87171;">${data.error}</span>`;
+        return;
+      }
+
+      timer = setInterval(async () => {
+        const stRes = await fetch(`/api/status/${data.jobId}`);
+        const st = await stRes.json();
+
+        if (st.status === 'code_ready' && st.code) {
+          resultEl.innerHTML = `
+            <div>WhatsApp-ൽ ഈ കോഡ് നൽകുക:</div>
+            <div class="code">${st.code}</div>
+            <div style="margin-top:8px;font-size:13px;color:#94a3b8;">ലിങ്ക് ചെയ്ത ശേഷം Session ID ഇവിടെ വരും...</div>
+          `;
+        } else if (st.status === 'connected' && st.sessionId) {
+          clearInterval(timer);
+          resultEl.innerHTML = `
+            <div style="color:#4ade80;font-weight:bold;margin-bottom:6px;">✅ Session ID Ready:</div>
+            <div>${st.sessionId}</div>
+          `;
+        } else if (st.status === 'error') {
+          clearInterval(timer);
+          resultEl.innerHTML = `<span style="color:#f87171;">Error: ${st.error}</span>`;
+        }
+      }, 2000);
+    }
+  </script>
+</body>
+</html>
