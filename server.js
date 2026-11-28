@@ -28,13 +28,15 @@ async function startPairing(phoneNumber, jobId) {
   try {
     const { state, saveCreds } = await useMultiFileAuthState(tempDir);
     const { version } = await fetchLatestBaileysVersion();
+    console.log(`[${jobId}] Using WA version:`, version);
 
     const sock = makeWASocket({
       version,
       auth: state,
       logger: pino({ level: 'silent' }),
-      browser: Browsers.ubuntu('Chrome'),
-      printQRInTerminal: false
+      browser: Browsers.macOS('Desktop'),
+      printQRInTerminal: false,
+      markOnlineOnConnect: false
     });
 
     sock.ev.on('creds.update', saveCreds);
@@ -45,11 +47,13 @@ async function startPairing(phoneNumber, jobId) {
       if (codeRequested || sock.authState.creds.registered) return;
       codeRequested = true;
       try {
-        await new Promise((r) => setTimeout(r, 1500));
+        await new Promise((r) => setTimeout(r, 2000));
         const code = await sock.requestPairingCode(cleanPhone);
+        console.log(`[${jobId}] Pairing code generated:`, code);
         const current = sessionsStore.get(jobId) || {};
         sessionsStore.set(jobId, { ...current, status: 'code_ready', code });
       } catch (err) {
+        console.error(`[${jobId}] requestPairingCode error:`, err.message);
         sessionsStore.set(jobId, {
           status: 'error',
           code: null,
@@ -61,12 +65,14 @@ async function startPairing(phoneNumber, jobId) {
 
     sock.ev.on('connection.update', async (update) => {
       const { connection, lastDisconnect, qr } = update;
+      console.log(`[${jobId}] connection.update:`, connection, lastDisconnect?.error?.output?.statusCode || '');
 
       if ((qr || connection === 'connecting') && !codeRequested) {
         triggerPairing();
       }
 
       if (connection === 'open') {
+        console.log(`[${jobId}] Connected to WhatsApp!`);
         const credsPath = path.join(tempDir, 'creds.json');
         if (fs.existsSync(credsPath)) {
           const credsRaw = fs.readFileSync(credsPath, 'utf8');
@@ -87,25 +93,46 @@ async function startPairing(phoneNumber, jobId) {
             sock.end(undefined);
             fs.rmSync(tempDir, { recursive: true, force: true });
           } catch (_) {}
-        }, 2000);
+        }, 2500);
       } else if (connection === 'close') {
         const statusCode = lastDisconnect?.error?.output?.statusCode;
         const current = sessionsStore.get(jobId);
-        try {
-          fs.rmSync(tempDir, { recursive: true, force: true });
-        } catch (_) {}
 
-        if (current && current.status !== 'connected' && statusCode === DisconnectReason.loggedOut) {
+        if (current && current.status === 'connected') {
+          try {
+            fs.rmSync(tempDir, { recursive: true, force: true });
+          } catch (_) {}
+          return;
+        }
+
+        if (statusCode === DisconnectReason.loggedOut) {
+          try {
+            fs.rmSync(tempDir, { recursive: true, force: true });
+          } catch (_) {}
           sessionsStore.set(jobId, {
             status: 'error',
             code: null,
             sessionId: null,
-            error: 'Connection closed / logged out'
+            error: 'Logged out / pairing rejected by WhatsApp'
+          });
+        } else if (statusCode === DisconnectReason.restartRequired || statusCode === 515 || statusCode === 428) {
+          console.log(`[${jobId}] Restart required (${statusCode}), reconnecting...`);
+          startPairing(cleanPhone, jobId);
+        } else {
+          try {
+            fs.rmSync(tempDir, { recursive: true, force: true });
+          } catch (_) {}
+          sessionsStore.set(jobId, {
+            status: 'error',
+            code: null,
+            sessionId: null,
+            error: `Disconnected (code: ${statusCode || 'unknown'})`
           });
         }
       }
     });
   } catch (err) {
+    console.error(`[${jobId}] Fatal error:`, err.message);
     try {
       fs.rmSync(tempDir, { recursive: true, force: true });
     } catch (_) {}
