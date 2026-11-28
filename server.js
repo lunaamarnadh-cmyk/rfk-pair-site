@@ -7,7 +7,8 @@ const {
   default: makeWASocket,
   useMultiFileAuthState,
   fetchLatestBaileysVersion,
-  DisconnectReason
+  DisconnectReason,
+  Browsers
 } = require('@whiskeysockets/baileys');
 
 const app = express();
@@ -32,37 +33,45 @@ async function startPairing(phoneNumber, jobId) {
       version,
       auth: state,
       logger: pino({ level: 'silent' }),
-      browser: ['Chrome', 'Linux', '1.0.0']
+      browser: Browsers.ubuntu('Chrome'),
+      printQRInTerminal: false
     });
 
     sock.ev.on('creds.update', saveCreds);
 
-    if (!sock.authState.creds.registered) {
-      setTimeout(async () => {
-        try {
-          const code = await sock.requestPairingCode(cleanPhone);
-          const current = sessionsStore.get(jobId) || {};
-          sessionsStore.set(jobId, { ...current, status: 'code_ready', code });
-        } catch (err) {
-          sessionsStore.set(jobId, {
-            status: 'error',
-            code: null,
-            sessionId: null,
-            error: err.message
-          });
-        }
-      }, 2500);
-    }
+    let codeRequested = false;
+
+    const triggerPairing = async () => {
+      if (codeRequested || sock.authState.creds.registered) return;
+      codeRequested = true;
+      try {
+        await new Promise((r) => setTimeout(r, 1500));
+        const code = await sock.requestPairingCode(cleanPhone);
+        const current = sessionsStore.get(jobId) || {};
+        sessionsStore.set(jobId, { ...current, status: 'code_ready', code });
+      } catch (err) {
+        sessionsStore.set(jobId, {
+          status: 'error',
+          code: null,
+          sessionId: null,
+          error: err.message
+        });
+      }
+    };
 
     sock.ev.on('connection.update', async (update) => {
-      const { connection, lastDisconnect } = update;
+      const { connection, lastDisconnect, qr } = update;
+
+      if ((qr || connection === 'connecting') && !codeRequested) {
+        triggerPairing();
+      }
 
       if (connection === 'open') {
         const credsPath = path.join(tempDir, 'creds.json');
         if (fs.existsSync(credsPath)) {
           const credsRaw = fs.readFileSync(credsPath, 'utf8');
           const encoded = Buffer.from(credsRaw).toString('base64');
-          const sessionId = `RFK~${encoded}`;
+          const sessionId = `RFK-${encoded}`;
 
           sessionsStore.set(jobId, {
             status: 'connected',
@@ -80,9 +89,13 @@ async function startPairing(phoneNumber, jobId) {
           } catch (_) {}
         }, 2000);
       } else if (connection === 'close') {
-        const code = lastDisconnect?.error?.output?.statusCode;
+        const statusCode = lastDisconnect?.error?.output?.statusCode;
         const current = sessionsStore.get(jobId);
-        if (current && current.status !== 'connected' && code === DisconnectReason.loggedOut) {
+        try {
+          fs.rmSync(tempDir, { recursive: true, force: true });
+        } catch (_) {}
+
+        if (current && current.status !== 'connected' && statusCode === DisconnectReason.loggedOut) {
           sessionsStore.set(jobId, {
             status: 'error',
             code: null,
@@ -93,6 +106,9 @@ async function startPairing(phoneNumber, jobId) {
       }
     });
   } catch (err) {
+    try {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    } catch (_) {}
     sessionsStore.set(jobId, {
       status: 'error',
       code: null,
