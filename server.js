@@ -34,9 +34,11 @@ async function startPairing(phoneNumber, jobId) {
       version,
       auth: state,
       logger: pino({ level: 'silent' }),
-      browser: Browsers.macOS('Desktop'),
+      browser: Browsers.ubuntu('Chrome'),
       printQRInTerminal: false,
-      markOnlineOnConnect: false
+      markOnlineOnConnect: false,
+      connectTimeoutMs: 60000,
+      defaultQueryTimeoutMs: 60000
     });
 
     sock.ev.on('creds.update', saveCreds);
@@ -65,7 +67,8 @@ async function startPairing(phoneNumber, jobId) {
 
     sock.ev.on('connection.update', async (update) => {
       const { connection, lastDisconnect, qr } = update;
-      console.log(`[${jobId}] connection.update:`, connection, lastDisconnect?.error?.output?.statusCode || '');
+      const statusCode = lastDisconnect?.error?.output?.statusCode;
+      console.log(`[${jobId}] connection.update:`, connection, statusCode || '');
 
       if ((qr || connection === 'connecting') && !codeRequested) {
         triggerPairing();
@@ -95,7 +98,6 @@ async function startPairing(phoneNumber, jobId) {
           } catch (_) {}
         }, 2500);
       } else if (connection === 'close') {
-        const statusCode = lastDisconnect?.error?.output?.statusCode;
         const current = sessionsStore.get(jobId);
 
         if (current && current.status === 'connected') {
@@ -126,7 +128,7 @@ async function startPairing(phoneNumber, jobId) {
             status: 'error',
             code: null,
             sessionId: null,
-            error: `Disconnected (code: ${statusCode || 'unknown'})`
+            error: `Connection Closed (code: ${statusCode || 'unknown'})`
           });
         }
       }
