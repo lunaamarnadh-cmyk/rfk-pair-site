@@ -17,6 +17,7 @@ app.use(express.static(path.join(__dirname, 'public')));
 
 const PORT = process.env.PORT || 3000;
 const sessionsStore = new Map();
+const credsStore = new Map();
 
 async function startPairing(phoneNumber, jobId) {
   const cleanPhone = phoneNumber.replace(/[^0-9]/g, '');
@@ -79,8 +80,10 @@ async function startPairing(phoneNumber, jobId) {
         const credsPath = path.join(tempDir, 'creds.json');
         if (fs.existsSync(credsPath)) {
           const credsRaw = fs.readFileSync(credsPath, 'utf8');
-          const encoded = Buffer.from(credsRaw).toString('base64');
-          const sessionId = `RFK-${encoded}`;
+          const sessionKey = crypto.randomBytes(16).toString('hex');
+          const sessionId = `RFK~${sessionKey}`;
+
+          credsStore.set(sessionKey, credsRaw);
 
           sessionsStore.set(jobId, {
             status: 'connected',
@@ -170,6 +173,16 @@ app.get('/api/status/:jobId', (req, res) => {
     sessionId: item.sessionId,
     error: item.error
   });
+});
+
+app.get('/session/:id', (req, res) => {
+  const rawId = String(req.params.id || '').replace(/^RFK~/i, '');
+  const credsRaw = credsStore.get(rawId);
+  if (!credsRaw) {
+    return res.status(404).json({ error: 'Session not found or expired' });
+  }
+  res.setHeader('Content-Type', 'application/json');
+  return res.send(credsRaw);
 });
 
 app.listen(PORT, () => {
