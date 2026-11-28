@@ -48,6 +48,13 @@
       cursor: pointer;
     }
     button:hover { background: #0369a1; }
+    .copy-btn {
+      margin-top: 10px;
+      background: #16a34a;
+      font-size: 14px;
+      padding: 10px;
+    }
+    .copy-btn:hover { background: #15803d; }
     .box {
       margin-top: 16px;
       padding: 12px;
@@ -76,6 +83,13 @@
 
   <script>
     let timer = null;
+    function copySession(text) {
+      navigator.clipboard.writeText(text).then(() => {
+        const btn = document.getElementById('copyBtn');
+        if (btn) btn.innerText = '✅ Copied!';
+      });
+    }
+
     async function requestCode() {
       const phone = document.getElementById('phone').value.trim();
       const resultEl = document.getElementById('result');
@@ -106,9 +120,11 @@
           `;
         } else if (st.status === 'connected' && st.sessionId) {
           clearInterval(timer);
+          const safeId = encodeURIComponent(st.sessionId);
           resultEl.innerHTML = `
             <div style="color:#4ade80;font-weight:bold;margin-bottom:6px;">✅ Session ID Ready:</div>
-            <div>${st.sessionId}</div>
+            <div id="sessionVal">${st.sessionId}</div>
+            <button id="copyBtn" class="copy-btn" onclick="copySession(document.getElementById('sessionVal').innerText)">Copy Session ID</button>
           `;
         } else if (st.status === 'error') {
           clearInterval(timer);
