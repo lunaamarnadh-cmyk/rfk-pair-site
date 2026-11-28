@@ -55,6 +55,13 @@
       padding: 10px;
     }
     .copy-btn:hover { background: #15803d; }
+    .code-copy-btn {
+      margin-top: 10px;
+      background: #2563eb;
+      font-size: 14px;
+      padding: 9px;
+    }
+    .code-copy-btn:hover { background: #1d4ed8; }
     .box {
       margin-top: 16px;
       padding: 12px;
@@ -83,11 +90,26 @@
 
   <script>
     let timer = null;
-    function copySession(text) {
-      navigator.clipboard.writeText(text).then(() => {
-        const btn = document.getElementById('copyBtn');
-        if (btn) btn.innerText = '✅ Copied!';
-      });
+    function copyText(text, btnId) {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(() => {
+          const btn = document.getElementById(btnId);
+          if (btn) btn.innerText = '✅ Copied!';
+        }).catch(() => fallbackCopy(text, btnId));
+      } else {
+        fallbackCopy(text, btnId);
+      }
+    }
+
+    function fallbackCopy(text, btnId) {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      document.body.removeChild(ta);
+      const btn = document.getElementById(btnId);
+      if (btn) btn.innerText = '✅ Copied!';
     }
 
     async function requestCode() {
@@ -115,16 +137,16 @@
         if (st.status === 'code_ready' && st.code) {
           resultEl.innerHTML = `
             <div>Enter this code in WhatsApp:</div>
-            <div class="code">${st.code}</div>
+            <div id="pairCodeVal" class="code">${st.code}</div>
+            <button id="copyCodeBtn" class="code-copy-btn" onclick="copyText(document.getElementById('pairCodeVal').innerText, 'copyCodeBtn')">Copy Code</button>
             <div style="margin-top:8px;font-size:13px;color:#94a3b8;">Session ID will appear after linking...</div>
           `;
         } else if (st.status === 'connected' && st.sessionId) {
           clearInterval(timer);
-          const safeId = encodeURIComponent(st.sessionId);
           resultEl.innerHTML = `
             <div style="color:#4ade80;font-weight:bold;margin-bottom:6px;">✅ Session ID Ready:</div>
             <div id="sessionVal">${st.sessionId}</div>
-            <button id="copyBtn" class="copy-btn" onclick="copySession(document.getElementById('sessionVal').innerText)">Copy Session ID</button>
+            <button id="copyBtn" class="copy-btn" onclick="copyText(document.getElementById('sessionVal').innerText, 'copyBtn')">Copy Session ID</button>
           `;
         } else if (st.status === 'error') {
           clearInterval(timer);
